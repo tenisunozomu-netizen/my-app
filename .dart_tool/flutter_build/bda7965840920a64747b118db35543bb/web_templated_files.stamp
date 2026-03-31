@@ -1,0 +1,1 @@
+{"inputs":["/home/user/my-app/web/*/index.html","/home/user/my-app/web/flutter_bootstrap.js","/home/user/snap/flutter/common/flutter/bin/cache/engine.stamp"],"outputs":["/home/user/my-app/build/web/*/index.html","/home/user/my-app/build/web/flutter_bootstrap.js"],"buildKey":"[{\"compileTarget\":\"dart2js\",\"renderer\":\"canvaskit\",\"mainJsPath\":\"main.dart.js\"},{}]"}

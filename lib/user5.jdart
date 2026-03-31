@@ -1,0 +1,665 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:image_picker/image_picker.dart';
+import 'dart:io';
+
+void main() => runApp(MaterialApp(home: user5()));
+
+class Schedule {
+  String text;
+  Color color;
+  String type; // normal, monthly, yearly
+
+  Schedule({required this.text, required this.color, required this.type});
+
+  Map<String, dynamic> toMap() => {
+        'text': text,
+        'color': color.value,
+        'type': type,
+      };
+
+  factory Schedule.fromMap(Map<String, dynamic> map) {
+    return Schedule(
+      text: map['text'],
+      color: Color(map['color']),
+      type: map['type'],
+    );
+  }
+}
+
+class MonthImage {
+  String path;
+  List<int> months; // 使用する月（1〜12）
+  double overlay;
+  double brightness;
+
+  MonthImage({
+    required this.path,
+    required this.months,
+    this.overlay = 0.3,
+    this.brightness = 1.0,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'path': path,
+        'months': months,
+        'overlay': overlay,
+        'brightness': brightness,
+      };
+
+  factory MonthImage.fromMap(Map<String, dynamic> map) => MonthImage(
+        path: map['path'],
+        months: List<int>.from(map['months']),
+        overlay: map['overlay'] ?? 0.3,
+        brightness: map['brightness'] ?? 1.0,
+      );
+}
+
+class user5 extends StatefulWidget {
+  @override
+  _user5State createState() => _user5State();
+}
+
+class _user5State extends State<user5> {
+  DateTime currentMonth = DateTime.now();
+  Map<String, List<Schedule>> scheduleMap = {};
+  List<MonthImage> monthImageList = [];
+  String calendarName = "カレンダー";
+
+  Map<String, String> fixedHolidays = {
+    '01-01': '元日',
+    '12-25': 'クリスマス',
+    '01-12': '成人の日',
+    '02-11': '建国記念の日',
+    '02-23': '天皇誕生日',
+    '03-20': '春分の日',
+    '04-29': '昭和の日',
+    '05-03': '憲法記念日',
+    '05-04': 'みどりの日',
+    '05-05': 'こどもの日',
+    '07-20': '海の日',
+    '08-11': '山の日',
+    '09-21': '敬老の日',
+    '10-12': 'スポーツの日',
+    '11-03': '文化の日',
+    '11-23': '勤労感謝の日',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    loadData();
+  }
+
+  Future<void> loadData() async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    String? data = prefs.getString('schedules');
+    String? images = prefs.getString('monthImages');
+    String? name = prefs.getString('calendarName');
+
+    if (data != null) {
+      Map<String, dynamic> map = jsonDecode(data);
+      map.forEach((key, value) {
+        scheduleMap[key] =
+            (value as List).map((e) => Schedule.fromMap(e)).toList();
+      });
+    }
+
+    if (images != null) {
+      monthImageList = (jsonDecode(images) as List)
+          .map((e) => MonthImage.fromMap(e))
+          .toList();
+    }
+
+    if (name != null) calendarName = name;
+
+    setState(() {});
+  }
+
+  Future<void> saveData() async {
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic> map = {};
+    scheduleMap.forEach((key, value) {
+      map[key] = value.map((s) => s.toMap()).toList();
+    });
+    await prefs.setString('schedules', jsonEncode(map));
+    await prefs.setString(
+        'monthImages', jsonEncode(monthImageList.map((e) => e.toMap()).toList()));
+    await prefs.setString('calendarName', calendarName);
+  }
+
+  Future<String?> pickImage() async {
+    final ImagePicker picker = ImagePicker();
+    XFile? image = await showDialog<XFile?>(
+      context: context,
+      builder: (context) {
+        return SimpleDialog(
+          title: Text('画像選択'),
+          children: [
+            SimpleDialogOption(
+              child: Text('ギャラリー'),
+              onPressed: () async {
+                XFile? img = await picker.pickImage(source: ImageSource.gallery);
+                Navigator.pop(context, img);
+              },
+            ),
+            SimpleDialogOption(
+              child: Text('カメラ'),
+              onPressed: () async {
+                XFile? img = await picker.pickImage(source: ImageSource.camera);
+                Navigator.pop(context, img);
+              },
+            ),
+          ],
+        );
+      },
+    );
+    return image?.path;
+  }
+
+  MonthImage? getCurrentMonthImage() {
+    int month = currentMonth.month;
+    return monthImageList.firstWhere(
+        (img) => img.months.contains(month),
+        orElse: () => null);
+  }
+
+  void openMonthImageSettings() async {
+    String? path = await pickImage();
+    if (path == null) return;
+
+    List<int> selectedMonths = [currentMonth.month];
+    double overlay = 0.3;
+    double brightness = 1.0;
+
+    await showDialog(
+        context: context,
+        builder: (context) {
+          return StatefulBuilder(builder: (context, setDialog) {
+            return AlertDialog(
+              title: Text("画像設定"),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('使用する月を選択'),
+                  Wrap(
+                    children: List.generate(12, (i) {
+                      int m = i + 1;
+                      return ChoiceChip(
+                        label: Text('$m月'),
+                        selected: selectedMonths.contains(m),
+                        onSelected: (v) {
+                          setDialog(() {
+                            if (v)
+                              selectedMonths.add(m);
+                            else
+                              selectedMonths.remove(m);
+                          });
+                        },
+                      );
+                    }),
+                  ),
+                  Text('オーバーレイ透明度'),
+                  Slider(
+                    value: overlay,
+                    min: 0,
+                    max: 1,
+                    divisions: 20,
+                    onChanged: (v) => setDialog(() => overlay = v),
+                  ),
+                  Text('明るさ'),
+                  Slider(
+                    value: brightness,
+                    min: 0.1,
+                    max: 2.0,
+                    divisions: 20,
+                    onChanged: (v) => setDialog(() => brightness = v),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    monthImageList.add(MonthImage(
+                        path: path,
+                        months: selectedMonths,
+                        overlay: overlay,
+                        brightness: brightness));
+                    saveData();
+                    setState(() {});
+                    Navigator.pop(context);
+                  },
+                  child: Text("保存"),
+                ),
+                TextButton(
+                    onPressed: () => Navigator.pop(context), child: Text("キャンセル")),
+              ],
+            );
+          });
+        });
+  }
+
+  List<Schedule> getSchedulesForDate(DateTime date) {
+    List<Schedule> result = [];
+    String key = DateFormat('yyyy-MM-dd').format(date);
+
+    if (scheduleMap.containsKey(key)) result.addAll(scheduleMap[key]!);
+
+    scheduleMap.forEach((k, list) {
+      DateTime d = DateTime.parse(k);
+      for (var s in list) {
+        if (s.type == 'monthly' && d.day == date.day) result.add(s);
+        else if (s.type == 'yearly' &&
+            d.month == date.month &&
+            d.day == date.day) result.add(s);
+      }
+    });
+
+    return result;
+  }
+
+  void openScheduleDialog(DateTime date) {
+    String key = DateFormat('yyyy-MM-dd').format(date);
+    List<Schedule> schedules = List.from(scheduleMap[key] ?? []);
+
+    showDialog(
+        context: context,
+        builder: (context) {
+          TextEditingController controller = TextEditingController();
+          Schedule? editingSchedule;
+          return StatefulBuilder(builder: (context, setDialog) {
+            return AlertDialog(
+              title: Text(DateFormat('yyyy/MM/dd').format(date)),
+              content: Container(
+                width: double.maxFinite,
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    ...schedules.asMap().entries.map((entry) {
+                      int index = entry.key;
+                      Schedule s = entry.value;
+                      return ListTile(
+                        title: Text(s.text, style: TextStyle(color: s.color)),
+                        subtitle: Text(s.type),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                                icon: Icon(Icons.edit),
+                                onPressed: () {
+                                  controller.text = s.text;
+                                  editingSchedule = s;
+                                  showDialog(
+                                      context: context,
+                                      builder: (_) {
+                                        Color selectedColor = s.color;
+                                        String type = s.type;
+                                        return AlertDialog(
+                                          title: Text('編集'),
+                                          content: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              TextField(controller: controller),
+                                              DropdownButton<String>(
+                                                  value: type,
+                                                  items: [
+                                                    DropdownMenuItem(
+                                                        value: 'normal',
+                                                        child: Text('通常')),
+                                                    DropdownMenuItem(
+                                                        value: 'monthly',
+                                                        child: Text('毎月')),
+                                                    DropdownMenuItem(
+                                                        value: 'yearly',
+                                                        child: Text('毎年')),
+                                                  ],
+                                                  onChanged: (v) {
+                                                    if (v != null)
+                                                      type = v;
+                                                  }),
+                                              ElevatedButton(
+                                                  onPressed: () async {
+                                                    Color? color =
+                                                        await showDialog(
+                                                            context: context,
+                                                            builder: (_) {
+                                                              Color tempColor =
+                                                                  selectedColor;
+                                                              return AlertDialog(
+                                                                title: Text(
+                                                                    '文字色選択'),
+                                                                content:
+                                                                    SingleChildScrollView(
+                                                                  child:
+                                                                      ColorPicker(
+                                                                          color: tempColor,
+                                                                          onColorChanged:
+                                                                              (c) {
+                                                                            tempColor = c;
+                                                                          }),
+                                                                ),
+                                                                actions: [
+                                                                  TextButton(
+                                                                      onPressed: () =>
+                                                                          Navigator.pop(
+                                                                              context,
+                                                                              tempColor),
+                                                                      child: Text(
+                                                                          'OK')),
+                                                                ],
+                                                              );
+                                                            });
+                                                    if (color != null)
+                                                      selectedColor = color;
+                                                  },
+                                                  child: Text('色選択'))
+                                            ],
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                                onPressed: () {
+                                                  editingSchedule!.text =
+                                                      controller.text;
+                                                  editingSchedule!.color =
+                                                      selectedColor;
+                                                  editingSchedule!.type = type;
+                                                  saveData();
+                                                  setState(() {});
+                                                  Navigator.pop(context);
+                                                },
+                                                child: Text('保存')),
+                                          ],
+                                        );
+                                      });
+                                }),
+                            IconButton(
+                                icon: Icon(Icons.delete),
+                                onPressed: () {
+                                  schedules.removeAt(index);
+                                  scheduleMap[key] = schedules;
+                                  saveData();
+                                  setState(() {});
+                                }),
+                          ],
+                        ),
+                      );
+                    }),
+                    ElevatedButton(
+                        onPressed: () {
+                          controller.clear();
+                          Color color = Colors.red;
+                          String type = 'normal';
+                          showDialog(
+                              context: context,
+                              builder: (_) {
+                                return AlertDialog(
+                                  title: Text('新規追加'),
+                                  content: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      TextField(controller: controller),
+                                      DropdownButton<String>(
+                                          value: type,
+                                          items: [
+                                            DropdownMenuItem(
+                                                value: 'normal', child: Text('通常')),
+                                            DropdownMenuItem(
+                                                value: 'monthly', child: Text('毎月')),
+                                            DropdownMenuItem(
+                                                value: 'yearly', child: Text('毎年')),
+                                          ],
+                                          onChanged: (v) {
+                                            if (v != null) type = v;
+                                          }),
+                                      ElevatedButton(
+                                          onPressed: () async {
+                                            Color? selected = await showDialog(
+                                                context: context,
+                                                builder: (_) {
+                                                  Color temp = color;
+                                                  return AlertDialog(
+                                                    title: Text('文字色選択'),
+                                                    content:
+                                                        SingleChildScrollView(
+                                                      child: ColorPicker(
+                                                          color: temp,
+                                                          onColorChanged: (c) {
+                                                            temp = c;
+                                                          }),
+                                                    ),
+                                                    actions: [
+                                                      TextButton(
+                                                          onPressed: () =>
+                                                              Navigator.pop(
+                                                                  context, temp),
+                                                          child: Text('OK'))
+                                                    ],
+                                                  );
+                                                });
+                                            if (selected != null) color = selected;
+                                          },
+                                          child: Text('色選択')),
+                                    ],
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                        onPressed: () {
+                                          if (controller.text.isNotEmpty) {
+                                            schedules.add(Schedule(
+                                                text: controller.text,
+                                                color: color,
+                                                type: type));
+                                            scheduleMap[key] = schedules;
+                                            saveData();
+                                            setState(() {});
+                                            Navigator.pop(context);
+                                          }
+                                        },
+                                        child: Text('追加')),
+                                  ],
+                                );
+                              });
+                        },
+                        child: Text('新規追加'))
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                    onPressed: () {
+                      scheduleMap[key] = schedules;
+                      saveData();
+                      Navigator.pop(context);
+                    },
+                    child: Text('閉じる'))
+              ],
+            );
+          });
+        });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    DateTime firstDay = DateTime(currentMonth.year, currentMonth.month, 1);
+    int weekday = firstDay.weekday % 7;
+    int daysInMonth =
+        DateTime(currentMonth.year, currentMonth.month + 1, 0).day;
+    DateTime today = DateTime.now();
+
+    List<Widget> dayWidgets = [];
+    for (int i = 0; i < 7; i++) {
+      dayWidgets.add(Center(
+          child: Text(['日', '月', '火', '水', '木', '金', '土'][i],
+              style: TextStyle(
+                  fontWeight: FontWeight.bold, color: Colors.white))));
+    }
+    for (int i = 0; i < weekday; i++) dayWidgets.add(Container());
+    for (int d = 1; d <= daysInMonth; d++) {
+      DateTime date = DateTime(currentMonth.year, currentMonth.month, d);
+      Color color = Colors.white;
+      String md = DateFormat('MM-dd').format(date);
+      if (fixedHolidays.containsKey(md) || date.weekday == DateTime.sunday)
+        color = Colors.red;
+      else if (date.weekday == DateTime.saturday) color = Colors.blue;
+
+      List<Schedule> schedules = getSchedulesForDate(date);
+      if (schedules.isNotEmpty) color = schedules.last.color;
+
+      Widget content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$d ${fixedHolidays[md] ?? ''}', style: TextStyle(color: color)),
+          ...schedules.map(
+              (s) => Text(s.text, style: TextStyle(fontSize: 12, color: s.color))),
+        ],
+      );
+
+      dayWidgets.add(GestureDetector(
+        onTap: () => openScheduleDialog(date),
+        child: Container(
+          margin: EdgeInsets.all(2),
+          padding: EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            border: Border.all(color: Colors.grey),
+            color: (date.day == today.day &&
+                    date.month == today.month &&
+                    date.year == today.year)
+                ? Colors.yellow.withOpacity(0.5)
+                : Colors.transparent,
+          ),
+          child: content,
+        ),
+      ));
+    }
+
+    MonthImage? currentImage = getCurrentMonthImage();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(calendarName),
+        actions: [
+          IconButton(
+            icon: Icon(Icons.edit),
+            onPressed: () async {
+              TextEditingController ctrl =
+                  TextEditingController(text: calendarName);
+              String? name = await showDialog<String>(
+                  context: context,
+                  builder: (context) {
+                    return AlertDialog(
+                      title: Text("カレンダー名変更"),
+                      content: TextField(controller: ctrl),
+                      actions: [
+                        TextButton(
+                            onPressed: () =>
+                                Navigator.pop(context, ctrl.text),
+                            child: Text("保存")),
+                        TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: Text("キャンセル")),
+                      ],
+                    );
+                  });
+              if (name != null && name.isNotEmpty) {
+                setState(() => calendarName = name);
+                saveData();
+              }
+            },
+          ),
+          IconButton(
+              icon: Icon(Icons.arrow_back),
+              onPressed: () => setState(() => currentMonth =
+                  DateTime(currentMonth.year, currentMonth.month - 1))),
+          IconButton(
+              icon: Icon(Icons.arrow_forward),
+              onPressed: () => setState(() => currentMonth =
+                  DateTime(currentMonth.year, currentMonth.month + 1))),
+          IconButton(
+              icon: Icon(Icons.today),
+              onPressed: () => setState(() => currentMonth = DateTime.now())),
+          IconButton(icon: Icon(Icons.image), onPressed: openMonthImageSettings),
+        ],
+      ),
+      body: Stack(
+        children: [
+          if (currentImage != null)
+            Positioned.fill(
+              child: ColorFiltered(
+                colorFilter: ColorFilter.mode(
+                    Colors.white.withOpacity(1 - currentImage.brightness),
+                    BlendMode.modulate),
+                child: Image.file(
+                  File(currentImage.path),
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                ),
+              ),
+            ),
+          if (currentImage != null)
+            Positioned.fill(
+              child: Container(color: Colors.black.withOpacity(currentImage.overlay)),
+            ),
+          GridView.count(
+            crossAxisCount: 7,
+            children: dayWidgets,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// 色選択ウィジェット
+class ColorPicker extends StatefulWidget {
+  final Color color;
+  final Function(Color) onColorChanged;
+
+  ColorPicker({required this.color, required this.onColorChanged});
+
+  @override
+  _ColorPickerState createState() => _ColorPickerState();
+}
+
+class _ColorPickerState extends State<ColorPicker> {
+  late Color selected;
+
+  @override
+  void initState() {
+    selected = widget.color;
+    super.initState();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    List<Color> colors = [
+      Colors.black,
+      Colors.red,
+      Colors.blue,
+      Colors.green,
+      Colors.orange,
+      Colors.purple,
+      Colors.pink,
+      Colors.brown,
+    ];
+    return Wrap(
+      children: colors
+          .map((c) => GestureDetector(
+                onTap: () {
+                  setState(() => selected = c);
+                  widget.onColorChanged(c);
+                },
+                child: Container(
+                  margin: EdgeInsets.all(4),
+                  width: 30,
+                  height: 30,
+                  color: c,
+                  child: selected == c ? Icon(Icons.check, color: Colors.white) : null,
+                ),
+              ))
+          .toList(),
+    );
+  }
+}
